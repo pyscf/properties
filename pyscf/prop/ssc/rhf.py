@@ -43,6 +43,24 @@ from pyscf.data.gyro import get_nuc_g_factor
 NUMINT_GRIDS = 30
 
 
+def _check_solvent(mf):
+    solvent = getattr(mf, 'with_solvent', None)
+    if solvent:
+        from pyscf.solvent.pcm import PCM
+        if not isinstance(mf, scf.hf.RHF) or type(solvent) is not PCM:
+            raise NotImplementedError('SSC with Solvent')
+    return solvent
+
+
+def _gen_magnetic_response(mf, **kwargs):
+    if _check_solvent(mf):
+        # The PSO density is imaginary and antisymmetric. The FC/SD alpha
+        # and beta densities cancel. Neither changes the PCM surface charge.
+        # Use the electronic kernel at the converged solvated orbitals.
+        mf = mf.undo_solvent()
+    return mf.gen_response(**kwargs)
+
+
 def make_dso(sscobj, mol, dm0, nuc_pair=None):
     '''orbital diamagnetic term'''
     if nuc_pair is None: nuc_pair = sscobj.nuc_pair
@@ -60,8 +78,7 @@ def make_dso(sscobj, mol, dm0, nuc_pair=None):
     if getattr(mf, 'with_qmmm', None):
         raise NotImplementedError('SSC with QM/MM')
 
-    if getattr(mf, 'with_solvent', None):
-        raise NotImplementedError('SSC with Solvent')
+    _check_solvent(mf)
     return numpy.asarray(ssc_dia) * nist.ALPHA**4
 
 def dso_integral(mol, orig1, orig2):
@@ -100,7 +117,7 @@ def make_pso(sscobj, mol, mo1, mo_coeff, mo_occ, nuc_pair=None):
     atm2lst = sorted(set([j for i,j in nuc_pair]))
     atm1dic = dict([(ia,k) for k,ia in enumerate(atm1lst)])
     atm2dic = dict([(ia,k) for k,ia in enumerate(atm2lst)])
-    mo1 = mo1.reshape(len(atm1lst),3,nvir,nocc)
+    mo1 = mo1.reshape(len(atm2lst),3,nvir,nocc)
     h1 = make_h1_pso(mol, mo_coeff, mo_occ, atm1lst)
     h1 = numpy.asarray(h1).reshape(len(atm1lst),3,nvir,nocc)
     for i,j in nuc_pair:
@@ -160,7 +177,7 @@ def solve_mo1_fc(sscobj, h1):
     nvir = orbv.shape[1]
     nmo = nocc + nvir
 
-    vresp = sscobj._scf.gen_response(singlet=False, hermi=1)
+    vresp = _gen_magnetic_response(sscobj._scf, singlet=False, hermi=1)
     mo_v_o = numpy.asarray(numpy.hstack((orbv,orbo)), order='F')
     def vind(mo1):
         dm1 = _dm1_mo2ao(mo1.reshape(nset,nvir,nocc), orbv, orbo*2)  # *2 for double occupancy
@@ -296,7 +313,7 @@ def solve_mo1(sscobj, mo_energy=None, mo_coeff=None, mo_occ=None,
 
 def gen_vind(mf, mo_coeff, mo_occ):
     '''Induced potential associated with h1_PSO'''
-    vresp = mf.gen_response(singlet=True, hermi=2)
+    vresp = _gen_magnetic_response(mf, singlet=True, hermi=2)
     occidx = mo_occ > 0
     orbo = mo_coeff[:, occidx]
     orbv = mo_coeff[:,~occidx]
