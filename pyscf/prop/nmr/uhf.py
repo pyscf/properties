@@ -203,8 +203,6 @@ def gen_vind(mf, mo_coeff, mo_occ):
         nset = mo1a.shape[0]
         v1mo = numpy.hstack((numpy.asarray(v1a).reshape(nset,-1),
                              numpy.asarray(v1b).reshape(nset,-1)))
-        # v1mo = numpy.hstack((numpy.asarray(v1a),
-        #                      numpy.asarray(v1b)))
         return v1mo.ravel()
     return vind
 

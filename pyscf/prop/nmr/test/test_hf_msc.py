@@ -46,14 +46,6 @@ rhf.scf()
 def finger(mat):
     return abs(mat).sum()
 
-def proc_nmr_tensor(tsr):
-    tsr = (tsr + tsr.T) / 2
-    eigs = numpy.linalg.eigvalsh(tsr)
-    eigs.sort()
-    nmr_iso = eigs.sum() / 3
-    nmr_ani = eigs[2] - (eigs[0] + eigs[1]) / 2
-    return nmr_iso, nmr_ani
-
 class KnowValues(unittest.TestCase):
     def test_nr_common_gauge_ucpscf(self):
         m = nmr.RHF(nrhf)
@@ -146,11 +138,18 @@ class KnowValues(unittest.TestCase):
         self.assertAlmostEqual(numpy.linalg.norm(h1), 7.3636964305440609, 8)
 
     def test_nr_giao_uhf(self):
-        mol_spin2 = mol.copy().set(spin=2)
-        nruhf = mol_spin2.UHF().set(conv_tol=1e-12).run()
+        # Doublet radical with na != nb (nocca=5, noccb=4). Isotropic values
+        # agree with ORCA 6.1.1 (! UHF cc-pvdz NMR VeryTightSCF NORI NoCOSX):
+        # N = -177.793, H = 15.073 ppm.
+        mol_u = gto.M(atom='N 0 0 0; H 0 0.8 0.6; H 0 -0.8 0.6',
+                      basis='cc-pvdz', spin=1, verbose=0)
+        nruhf = mol_u.UHF().set(conv_tol=1e-12).run()
         m = nmr.UHF(nruhf)
         msc = m.shielding()
-        self.assertAlmostEqual(proc_nmr_tensor(msc[1])[0], -13739.422178310575, 4)
+        msc_iso = numpy.trace(msc, axis1=1, axis2=2) / 3
+        self.assertAlmostEqual(msc_iso[0], -177.79060028, 5)
+        self.assertAlmostEqual(msc_iso[1], 15.07306643, 5)
+        self.assertAlmostEqual(msc_iso[2], 15.07306643, 5)
 
 
 
