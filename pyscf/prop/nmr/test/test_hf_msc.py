@@ -137,6 +137,20 @@ class KnowValues(unittest.TestCase):
         h1 = nmr.dhf.make_h10(mol, dm0, gauge_orig=(0,0,0), mb='RKB')
         self.assertAlmostEqual(numpy.linalg.norm(h1), 7.3636964305440609, 8)
 
+    def test_nr_giao_uhf(self):
+        # Doublet radical with na != nb (nocca=5, noccb=4). Isotropic values
+        # agree with ORCA 6.1.1 (! UHF cc-pvdz NMR VeryTightSCF NORI NoCOSX):
+        # N = -177.793, H = 15.073 ppm.
+        mol_u = gto.M(atom='N 0 0 0; H 0 0.8 0.6; H 0 -0.8 0.6',
+                      basis='cc-pvdz', spin=1, verbose=0)
+        nruhf = mol_u.UHF().set(conv_tol=1e-12).run()
+        m = nmr.UHF(nruhf)
+        msc = m.shielding()
+        msc_iso = numpy.trace(msc, axis1=1, axis2=2) / 3
+        self.assertAlmostEqual(msc_iso[0], -177.79060028, 5)
+        self.assertAlmostEqual(msc_iso[1], 15.07306643, 5)
+        self.assertAlmostEqual(msc_iso[2], 15.07306643, 5)
+
 
 
 if __name__ == "__main__":
