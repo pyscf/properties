@@ -145,6 +145,8 @@ def make_fc(sscobj, nuc_pair=None):
 def solve_mo1_fc(sscobj, h1):
     cput1 = (logger.process_clock(), logger.perf_counter())
     log = logger.Logger(sscobj.stdout, sscobj.verbose)
+    sscobj.fc_cphf_converged = None
+    sscobj.fc_cphf_residual = None
     mo_energy = sscobj._scf.mo_energy
     mo_coeff = sscobj._scf.mo_coeff
     mo_occ = sscobj._scf.mo_occ
@@ -170,8 +172,20 @@ def solve_mo1_fc(sscobj, h1):
         v1 *= eai
         return v1.ravel()
 
-    mo1 = lib.krylov(vind, mo1.ravel(), tol=sscobj.conv_tol,
-                     max_cycle=sscobj.max_cycle_cphf, verbose=log)
+    rhs = mo1.ravel()
+    try:
+        mo1 = lib.krylov(vind, rhs, tol=sscobj.conv_tol,
+                         max_cycle=sscobj.max_cycle_cphf, verbose=log)
+    except Exception:
+        sscobj.fc_cphf_converged = False
+        sscobj.fc_cphf_residual = None
+        raise
+    res = float(numpy.linalg.norm(vind(mo1) + mo1 - rhs))
+    sscobj.fc_cphf_residual = res
+    sscobj.fc_cphf_converged = bool(res <= sscobj.conv_tol)
+    if not sscobj.fc_cphf_converged:
+        log.warn('FC/FCSD CPHF did not converge: residual %.3e > conv_tol %.1e',
+                 res, sscobj.conv_tol)
     log.timer('solving FC CPHF eqn', *cput1)
     return mo1.reshape(nset,nvir,nocc)
 
@@ -273,6 +287,8 @@ def solve_mo1(sscobj, mo_energy=None, mo_coeff=None, mo_occ=None,
     if mo_coeff is None: mo_coeff = sscobj._scf.mo_coeff
     if mo_occ is None: mo_occ = sscobj._scf.mo_occ
     if with_cphf is None: with_cphf = sscobj.cphf
+    sscobj.pso_cphf_converged = None
+    sscobj.pso_cphf_residual = None
 
     mol = sscobj.mol
     if h1 is None:
@@ -284,9 +300,29 @@ def solve_mo1(sscobj, mo_energy=None, mo_coeff=None, mo_occ=None,
             vind = with_cphf
         else:
             vind = gen_vind(sscobj._scf, mo_coeff, mo_occ)
-        mo1, mo_e1 = cphf.solve(vind, mo_energy, mo_occ, h1, None,
-                                sscobj.max_cycle_cphf, sscobj.conv_tol,
-                                verbose=log)
+        try:
+            mo1, mo_e1 = cphf.solve(vind, mo_energy, mo_occ, h1, None,
+                                    sscobj.max_cycle_cphf, sscobj.conv_tol,
+                                    verbose=log)
+        except Exception:
+            sscobj.pso_cphf_converged = False
+            sscobj.pso_cphf_residual = None
+            raise
+        e_ai = 1. / lib.direct_sum('a-i->ai', mo_energy[mo_occ==0], mo_energy[mo_occ>0])
+        nvir, nocc = e_ai.shape
+        mo1_vo = numpy.asarray(mo1).reshape(-1, nvir, nocc)
+        rhs_vo = (numpy.asarray(h1) * -e_ai).reshape(-1, nvir, nocc)
+        if mo1_vo.size:
+            v1_vo = numpy.asarray(vind(mo1_vo)).reshape(-1, nvir, nocc)
+            res_vo = (v1_vo * e_ai + mo1_vo - rhs_vo).reshape(-1, nvir * nocc)
+            res = float(numpy.max(numpy.linalg.norm(res_vo, axis=1)))
+        else:
+            res = 0.0
+        sscobj.pso_cphf_residual = res
+        sscobj.pso_cphf_converged = bool(res <= sscobj.conv_tol)
+        if not sscobj.pso_cphf_converged:
+            log.warn('PSO CPHF did not converge: residual %.3e > conv_tol %.1e',
+                     res, sscobj.conv_tol)
     else:
         e_ai = lib.direct_sum('i-a->ai', mo_energy[mo_occ>0], mo_energy[mo_occ==0])
         mo1 = h1 * (1 / e_ai)
@@ -352,7 +388,22 @@ class SpinSpinCoupling(lib.StreamObject):
 
         self.mo10 = None
         self.mo_e10 = None
+        # Preconditioned CPHF residual norms and convergence flags (RHF/RKS):
+        # pso_cphf_residual is max_k ||r_k||_2 across perturbations;
+        # fc_cphf_residual is the flattened L2 norm across FC or FCSD sets.
+        self.pso_cphf_converged = None
+        self.pso_cphf_residual = None
+        self.fc_cphf_converged = None
+        self.fc_cphf_residual = None
         self._keys = set(self.__dict__.keys())
+
+    @property
+    def converged(self):
+        '''Overall CPHF convergence across executed PSO and FC/FCSD solves,
+        or None if no iterative CPHF solve has been run.'''
+        statuses = [s for s in (self.pso_cphf_converged, self.fc_cphf_converged)
+                    if s is not None]
+        return all(statuses) if statuses else None
 
     def dump_flags(self, verbose=None):
         log = logger.new_logger(self, verbose)
@@ -374,6 +425,11 @@ class SpinSpinCoupling(lib.StreamObject):
         cput0 = (logger.process_clock(), logger.perf_counter())
         self.check_sanity()
         self.dump_flags()
+        if mo1 is None:
+            self.pso_cphf_converged = None
+            self.pso_cphf_residual = None
+        self.fc_cphf_converged = None
+        self.fc_cphf_residual = None
         mol = self.mol
 
         dm0 = self._scf.make_rdm1()
