@@ -236,7 +236,8 @@ def solve_mo1_fc(sscobj, h1):
             return v1mo.ravel()
 
     mo1 = lib.krylov(vind, mo1_fc.ravel(), tol=sscobj.conv_tol,
-                     max_cycle=sscobj.max_cycle_cphf, verbose=log)
+                     max_cycle=sscobj.max_cycle_cphf,
+                     lindep=sscobj.fc_cphf_lindep, verbose=log)
     log.timer('solving FC CPHF eqn', *cput1)
     mo1_fc = _split_mo1(mo1)
     return mo1_fc
