@@ -47,7 +47,8 @@ def _check_solvent(mf):
     solvent = getattr(mf, 'with_solvent', None)
     if solvent:
         from pyscf.solvent.pcm import PCM
-        if not isinstance(mf, scf.hf.RHF) or type(solvent) is not PCM:
+        if (not isinstance(mf, scf.hf.RHF) or isinstance(mf, scf.rohf.ROHF)
+                or type(solvent) is not PCM):
             raise NotImplementedError('SSC with Solvent')
     return solvent
 
@@ -63,14 +64,6 @@ def _gen_magnetic_response(mf, **kwargs):
 
 def make_dso(sscobj, mol, dm0, nuc_pair=None):
     '''orbital diamagnetic term'''
-    if nuc_pair is None: nuc_pair = sscobj.nuc_pair
-    ssc_dia = []
-    for ia, ja in nuc_pair:
-        h11 = dso_integral(mol, mol.atom_coord(ia), mol.atom_coord(ja))
-        a11 = -numpy.einsum('xyij,ji->xy', h11, dm0)
-        a11 = a11 - a11.trace() * numpy.eye(3)
-        ssc_dia.append(a11)
-
     mf = sscobj._scf
     if getattr(mf, 'with_x2c', None):
         raise NotImplementedError('X2C for SSC')
@@ -79,6 +72,14 @@ def make_dso(sscobj, mol, dm0, nuc_pair=None):
         raise NotImplementedError('SSC with QM/MM')
 
     _check_solvent(mf)
+    if nuc_pair is None: nuc_pair = sscobj.nuc_pair
+    ssc_dia = []
+    for ia, ja in nuc_pair:
+        h11 = dso_integral(mol, mol.atom_coord(ia), mol.atom_coord(ja))
+        a11 = -numpy.einsum('xyij,ji->xy', h11, dm0)
+        a11 = a11 - a11.trace() * numpy.eye(3)
+        ssc_dia.append(a11)
+
     return numpy.asarray(ssc_dia) * nist.ALPHA**4
 
 def dso_integral(mol, orig1, orig2):
