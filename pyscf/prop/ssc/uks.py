@@ -38,6 +38,8 @@ class SpinSpinCoupling(uhf_ssc.SpinSpinCoupling):
             log.info('Solving MO10 eq with CPHF.')
             log.info('CPHF conv_tol = %g', self.conv_tol)
             log.info('CPHF max_cycle_cphf = %d', self.max_cycle_cphf)
+            if self.with_fc or self.with_fcsd:
+                log.info('FC/SD Krylov lindep = %g', self.fc_cphf_lindep)
         if not self._scf.converged:
             log.warn('Ground state SCF is not converged')
         return self

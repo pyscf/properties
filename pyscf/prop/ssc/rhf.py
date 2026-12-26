@@ -171,7 +171,8 @@ def solve_mo1_fc(sscobj, h1):
         return v1.ravel()
 
     mo1 = lib.krylov(vind, mo1.ravel(), tol=sscobj.conv_tol,
-                     max_cycle=sscobj.max_cycle_cphf, verbose=log)
+                     max_cycle=sscobj.max_cycle_cphf,
+                     lindep=sscobj.fc_cphf_lindep, verbose=log)
     log.timer('solving FC CPHF eqn', *cput1)
     return mo1.reshape(nset,nvir,nocc)
 
@@ -285,8 +286,8 @@ def solve_mo1(sscobj, mo_energy=None, mo_coeff=None, mo_occ=None,
         else:
             vind = gen_vind(sscobj._scf, mo_coeff, mo_occ)
         mo1, mo_e1 = cphf.solve(vind, mo_energy, mo_occ, h1, None,
-                                sscobj.max_cycle_cphf, sscobj.conv_tol,
-                                verbose=log)
+                                max_cycle=sscobj.max_cycle_cphf,
+                                tol=sscobj.conv_tol, verbose=log)
     else:
         e_ai = lib.direct_sum('i-a->ai', mo_energy[mo_occ>0], mo_energy[mo_occ==0])
         mo1 = h1 * (1 / e_ai)
@@ -349,6 +350,8 @@ class SpinSpinCoupling(lib.StreamObject):
         self.cphf = True
         self.max_cycle_cphf = 20
         self.conv_tol = 1e-9
+        # Squared-norm cutoff for trial directions in the FC and FC+SD solver.
+        self.fc_cphf_lindep = lib.linalg_helper.DSOLVE_LINDEP
 
         self.mo10 = None
         self.mo_e10 = None
@@ -366,6 +369,8 @@ class SpinSpinCoupling(lib.StreamObject):
             log.info('Solving MO10 eq with CPHF.')
             log.info('CPHF conv_tol = %g', self.conv_tol)
             log.info('CPHF max_cycle_cphf = %d', self.max_cycle_cphf)
+            if self.with_fc or self.with_fcsd:
+                log.info('FC/SD Krylov lindep = %g', self.fc_cphf_lindep)
         if not self._scf.converged:
             log.warn('Ground state SCF is not converged')
         return self
