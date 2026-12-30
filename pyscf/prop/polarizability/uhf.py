@@ -27,6 +27,7 @@ from functools import reduce
 import warnings
 import numpy
 from pyscf import lib
+from pyscf import dft
 from pyscf.lib import logger
 from pyscf.scf import ucphf
 from pyscf.scf import _response_functions  # noqa
@@ -137,8 +138,78 @@ def hyper_polarizability(polobj, with_cphf=True):
     e3 -= lib.einsum('pq,xpi,yqj,zij->xyz', s0, mo1b, mo1b, e1[1])
     e3 = (e3 + e3.transpose(1,2,0) + e3.transpose(2,0,1) +
           e3.transpose(0,2,1) + e3.transpose(1,0,2) + e3.transpose(2,1,0))
+    e3 += _xc_kernel3_contraction(mf, dm1a, dm1b)
     e3 = -e3
     log.debug('Static hyper polarizability tensor\n%s', e3)
+    return e3
+
+
+def _xc_kernel3_contraction(mf, dm1a, dm1b):
+    '''Third-order XC contribution to the hyperpolarizability,
+    e3[x,y,z] = int kxc * rho1_x * rho1_y * rho1_z, where rho1_x is the
+    first-order (alpha, beta) density response to the field component x.
+    Zero for UHF.
+    '''
+    e3 = numpy.zeros((3,3,3))
+    if not isinstance(mf, dft.KohnShamDFT):
+        return e3
+    if mf.do_nlc():
+        raise NotImplementedError('hyper_polarizability with NLC functional')
+    ni = mf._numint
+    xctype = ni._xc_type(mf.xc)
+    if xctype == 'HF':
+        return e3
+    elif xctype == 'LDA':
+        ao_deriv = 0
+        nvar = 1
+    elif xctype == 'GGA':
+        ao_deriv = 1
+        nvar = 4
+    elif xctype == 'MGGA':
+        ao_deriv = 1
+        nvar = 5
+    else:
+        raise NotImplementedError(f'hyper_polarizability for functional {mf.xc}')
+    if (hasattr(ni, 'libxc') and hasattr(ni.libxc, 'max_deriv_order') and
+            ni.libxc.max_deriv_order(mf.xc) < 3):
+        raise NotImplementedError(
+            f'hyper_polarizability requires third-order XC derivatives, which '
+            f'are not available for functional {mf.xc}')
+
+    mol = mf.mol
+    mo_coeff = mf.mo_coeff
+    mo_occ = mf.mo_occ
+    nao = mo_coeff[0].shape[0]
+    grids = getattr(mf, 'second_grids', None) or mf.grids
+    if grids.coords is None:
+        grids.build(with_non0tab=True)
+    ngrids = grids.coords.shape[0]
+
+    # Memory per grid point (in doubles): kxc of shape
+    # (2,nvar,2,nvar,2,nvar,blksize) (doubled for libxc intermediates), AO
+    # values, and the density / contraction intermediates.
+    comp = (ao_deriv+1)*(ao_deriv+2)*(ao_deriv+3)//6
+    BLKSIZE = dft.numint.BLKSIZE
+    unit = 2*(2*nvar)**3 + (comp+1)*nao + 12*nvar**2 + 32*nvar
+    mem_avail = max(mf.max_memory - lib.current_memory()[0], 0)
+    blksize = int(mem_avail*1e6 / (unit*8) / BLKSIZE) * BLKSIZE
+    blksize = max(BLKSIZE, min(blksize, (ngrids//BLKSIZE+1)*BLKSIZE))
+
+    for ao, mask, weight, coords in ni.block_loop(mol, grids, nao, ao_deriv,
+                                                   blksize=blksize):
+        rho0 = [ni.eval_rho2(mol, ao, c, occ, mask, xctype, with_lapl=False)
+                for c, occ in zip(mo_coeff, mo_occ)]
+        kxc = ni.eval_xc_eff(mf.xc, rho0, deriv=3, xctype=xctype)[3]
+        rho1 = numpy.asarray(
+            [[ni.eval_rho(mol, ao, dm, mask, xctype, hermi=1, with_lapl=False)
+              for dm in dm1] for dm1 in (dm1a, dm1b)])
+        if xctype == 'LDA':
+            rho1 = rho1[:,:,numpy.newaxis]
+        # rho1: (spin, field, var, grid); kxc: (spin, var) x 3 + (grid,)
+        wv = lib.einsum('auxg,axbyczg,g->ubyczg', rho1, kxc, weight)
+        wv = lib.einsum('ubyczg,bvyg->uvczg', wv, rho1)
+        e3 += lib.einsum('uvczg,cwzg->uvw', wv, rho1)
+        del kxc, rho1, rho0, wv
     return e3
 
 
